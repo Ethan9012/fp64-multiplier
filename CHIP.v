@@ -13,10 +13,10 @@ parameter fp_latency=3;
 // I/O Ports
 input           CLK; //clock signal
 input           RESET; //sync. RESET=1
-input           ENABLE; //input data sequence when ENABLE =1
+input           ENABLE; //input data sequence when ENABLE = 1
 input     [7:0] DATA_IN; //input data sequence
 output    reg [7:0] DATA_OUT; //ouput data sequence
-output    reg       READY; //output data is READY when READY=1
+output    reg       READY; //output data is READY when READY = 1
 
 
 // FSM, 0: "LOAD", 1: "COMP", 2: "OUT"
@@ -24,6 +24,7 @@ reg [1:0] state;
 reg [3:0] load_cnt; // 0...15
 reg [2:0] comp_cnt; // 0...7 (7 pipeline stages)
 reg [2:0] out_cnt;  // 0...7
+
 
 // state transition
 always @(posedge CLK)
@@ -51,6 +52,7 @@ begin
                         load_cnt <= load_cnt + 1;
                 end
             end
+
             1:  // "COMP"
             begin
                 if(comp_cnt == 7)
@@ -61,6 +63,7 @@ begin
                 else
                     comp_cnt <= comp_cnt + 1;
             end
+
             2:  // "OUT"
             begin
                 if(out_cnt == 7)
@@ -75,6 +78,8 @@ begin
     end
 end
 
+
+
 // load input data
 reg [63:0] A_in, B_in;
 
@@ -85,30 +90,31 @@ begin
         A_in <= 0;
         B_in <= 0;
     end
+
     else if(state==0 && ENABLE)
     begin
         if(load_cnt[3] == 0)   // 0...7
-            A_in <= {DATA_IN, A_in[63:8]};
+            A_in <= {DATA_IN, A_in[63:8]};   // as right shift
         else // 8...15
             B_in <= {DATA_IN, B_in[63:8]};
     end
 end
 
-wire s_a = A_in[63];     // sign bit
-wire [10:0] e_a = A_in[62:52];   // exponent bits
-wire [51:0] f_a = A_in[51:0];    // fraction bits
+wire s_a = A_in[63];     // 1'b sign bit
+wire [10:0] e_a = A_in[62:52];   // 11'b exponent bits
+wire [51:0] f_a = A_in[51:0];    // 52'b fraction bits
 wire s_b = B_in[63];
 wire [10:0] e_b = B_in[62:52];
 wire [51:0] f_b = B_in[51:0];
 
 
 
-wire a_zero = (e_a == 0) && (f_a == 0);   // means ZERO
-wire b_zero = (e_b == 0) && (f_b == 0);
-wire a_inf = (e_a == 2047) && (f_a == 0); // means INF
-wire b_inf = (e_b == 2047) && (f_b == 0);
-wire a_nan = (e_a == 2047) && (f_a != 0); // means NaN
-wire b_nan = (e_b == 2047) && (f_b != 0);
+wire a_zero = (e_a == 11'd0) && (f_a == 52'd0);   // means ZERO
+wire b_zero = (e_b == 11'd0) && (f_b == 52'd0);
+wire a_inf = (e_a == 11'd2047) && (f_a == 52'd0); // means INF
+wire b_inf = (e_b == 11'd2047) && (f_b == 52'd0);
+wire a_nan = (e_a == 11'd2047) && (f_a != 52'd0); // means NaN
+wire b_nan = (e_b == 11'd2047) && (f_b != 52'd0);
 
 
 
@@ -139,7 +145,7 @@ begin
     end
     else
     begin
-        s_c1 <= s_a ^ s_b;  // final sign bit
+        s_c1 <= s_a ^ s_b;  // final sign bit (s_a xor s_b)
         e_a_c1 <= e_a;
         e_b_c1 <= e_b;
         m_a_c1 <= {1'b1, f_a};
@@ -157,7 +163,7 @@ end
 
 
 // C2
-reg signed [12:0] e_sum_c2;   // 11bit + 2bit = 13bit
+reg signed [12:0] e_sum_c2;   // range: -1023 ~ 3071  -> 13 bits signed
 reg [26:0] a_h_c2, b_h_c2;    // high 27 bits
 reg [25:0] a_l_c2, b_l_c2;    // low 26 bits
 reg s_c2;
@@ -331,11 +337,10 @@ wire [53:0] prod_upper_c5 = upper_combo_c5[53:0] + {53'd0, lower_combo_c5[52]}; 
 wire [105:0] prod_full_c5 = {prod_upper_c5, lower_combo_c5[51:0]};   // final product
 
 
-// [1,2) * [1,2) = [1,4)
 wire norm_no_shift_c5 = prod_full_c5[105];   // detect leading 1
-// if not leading 1, left shift 1 bit
+// if not leading 1, then left shift 1 bit
 wire [105:0] prod_norm_c5 = norm_no_shift_c5 ? prod_full_c5 : {prod_full_c5[104:0], 1'b0};
-// if don't left shift 1 bit, then exponent plus 1   
+// if didn't left shift 1 bit, then exponent plus 1   
 wire signed [12:0] e_norm_c5 = e_sum_c5 + {12'd0, norm_no_shift_c5};
 
 reg [52:0] mant_c6;
@@ -361,9 +366,9 @@ begin
     end
     else
     begin
-        mant_c6 <= prod_norm_c5[105:53];  // legal 52 bits
-        guard_c6 <= prod_norm_c5[52];
-        sticky_c6 <= |prod_norm_c5[51:0];
+        mant_c6 <= prod_norm_c5[105:53];  // 1 bit implicit 1 + legal 52 bits
+        guard_c6 <= prod_norm_c5[52];       // for rounding to nearest even
+        sticky_c6 <= |prod_norm_c5[51:0];   // for rounding to nearest even
         e_norm_c6 <= e_norm_c5;
         s_c6 <= s_c5;
         a_zero_c6 <= a_zero_c5;
@@ -466,14 +471,14 @@ begin
     else if(state == 1 && comp_cnt == 7)
     begin
         DATA_OUT <= result_comb[7:0];
-        out_shift <= {8'd0, result_comb[63:8]};
+        out_shift <= {8'd0, result_comb[63:8]};   // right shift
         READY <= 1;
     end
     
     else if(state == 2 && out_cnt != 7)
     begin
         DATA_OUT <= out_shift[7:0];
-        out_shift <= {8'd0, out_shift[63:8]};
+        out_shift <= {8'd0, out_shift[63:8]};    // right shift
         READY <= 1;
     end
     
